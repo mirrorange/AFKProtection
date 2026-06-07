@@ -38,6 +38,8 @@ public final class AFKProtectionCommand {
                     .executes(context -> setTargetModes(context, readMode(context), EntityArgument.getPlayers(context, "targets")))));
 
         dispatcher.register(command);
+        dispatcher.register(Commands.literal("afk")
+            .executes(AFKProtectionCommand::requestAfk));
     }
 
     private static ProtectionMode readMode(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
@@ -62,5 +64,25 @@ public final class AFKProtectionCommand {
 
         context.getSource().sendSuccess(() -> message, true);
         return targets.size();
+    }
+
+    private static int requestAfk(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        ServerPlayer player = context.getSource().getPlayerOrException();
+        if (PlayerProtectionState.isProtected(player)) {
+            context.getSource().sendSuccess(() -> Component.literal("You are already AFK."), false);
+            return 0;
+        }
+
+        if (!PlayerProtectionState.requestManualAfk(player)) {
+            context.getSource().sendFailure(Component.literal("AFK protection is disabled for you."));
+            return 0;
+        }
+
+        int delaySeconds = AFKProtectionConfig.COMMAND_AFK_DELAY_SECONDS.get();
+        context.getSource().sendSuccess(
+            () -> Component.literal("Stand still for " + delaySeconds + " seconds to enter AFK."),
+            false
+        );
+        return 1;
     }
 }

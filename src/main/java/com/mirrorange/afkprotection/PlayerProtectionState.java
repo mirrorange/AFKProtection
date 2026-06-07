@@ -4,13 +4,13 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 public final class PlayerProtectionState {
-    private static final int AUTO_PROTECTION_TICKS = 20 * 180;
     private static final double MOVEMENT_EPSILON_SQUARED = 1.0E-6;
     private static final Map<UUID, Tracker> TRACKERS = new HashMap<>();
 
@@ -22,10 +22,13 @@ public final class PlayerProtectionState {
         Tracker tracker = TRACKERS.computeIfAbsent(player.getUUID(), ignored -> new Tracker(player));
 
         switch (mode) {
-            case ALWAYS -> tracker.setActive(true);
+            case ALWAYS -> {
+                tracker.cancelManualRequest();
+                tracker.setActive(player, true);
+            }
             case NEVER -> {
                 tracker.reset(player);
-                tracker.setActive(false);
+                tracker.setActive(player, false);
             }
             case AUTO -> tracker.tickAuto(player);
         }
@@ -44,6 +47,16 @@ public final class PlayerProtectionState {
         return ProtectionData.get(player.getServer()).getMode(player.getUUID());
     }
 
+    public static boolean requestManualAfk(ServerPlayer player) {
+        if (getMode(player) == ProtectionMode.NEVER) {
+            return false;
+        }
+
+        Tracker tracker = TRACKERS.computeIfAbsent(player.getUUID(), ignored -> new Tracker(player));
+        tracker.requestManualAfk(player);
+        return true;
+    }
+
     public static void remove(UUID playerId) {
         TRACKERS.remove(playerId);
     }
@@ -54,6 +67,8 @@ public final class PlayerProtectionState {
         private ResourceKey<Level> dimension;
         private Vec3 lastPosition;
         private int stillTicks;
+        private int manualAfkTicks;
+        private boolean manualAfkRequested;
         private boolean active;
 
         private Tracker() {
@@ -72,25 +87,55 @@ public final class PlayerProtectionState {
                 this.dimension = currentDimension;
                 this.lastPosition = currentPosition;
                 this.stillTicks = 0;
-                this.active = false;
+                this.manualAfkRequested = false;
+                this.manualAfkTicks = 0;
+                this.setActive(player, false);
                 return;
             }
 
-            if (this.stillTicks < AUTO_PROTECTION_TICKS) {
+            if (this.stillTicks < AFKProtectionConfig.autoAfkTicks()) {
                 this.stillTicks++;
             }
 
-            this.active = this.stillTicks >= AUTO_PROTECTION_TICKS;
+            if (this.manualAfkRequested && this.manualAfkTicks < AFKProtectionConfig.commandAfkDelayTicks()) {
+                this.manualAfkTicks++;
+            }
+
+            boolean autoActive = this.stillTicks >= AFKProtectionConfig.autoAfkTicks();
+            boolean manualActive = this.manualAfkRequested
+                && this.manualAfkTicks >= AFKProtectionConfig.commandAfkDelayTicks();
+            this.setActive(player, autoActive || manualActive);
         }
 
         private void reset(ServerPlayer player) {
             this.dimension = player.level().dimension();
             this.lastPosition = player.position();
             this.stillTicks = 0;
+            this.manualAfkTicks = 0;
+            this.manualAfkRequested = false;
         }
 
-        private void setActive(boolean active) {
+        private void requestManualAfk(ServerPlayer player) {
+            this.dimension = player.level().dimension();
+            this.lastPosition = player.position();
+            this.manualAfkTicks = 0;
+            this.manualAfkRequested = true;
+        }
+
+        private void cancelManualRequest() {
+            this.manualAfkTicks = 0;
+            this.manualAfkRequested = false;
+        }
+
+        private void setActive(ServerPlayer player, boolean active) {
+            if (this.active == active) {
+                return;
+            }
+
             this.active = active;
+            player.sendSystemMessage(active
+                ? Component.literal("You are now AFK.")
+                : Component.literal("You are no longer AFK."));
         }
     }
 }
